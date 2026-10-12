@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore/
+outputs/
+.idea/
+audit_patch_*.py

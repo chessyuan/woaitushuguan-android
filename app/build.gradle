@@ -1,0 +1,83 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace 'com.venue.companion'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId "com.venue.companion"
+        minSdk 26
+        targetSdk 35
+        versionCode 121
+        versionName "1.2.1"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // Read signing secrets from user-only Gradle properties, outside the source tree.
+    def venueKeystore = findProperty('venueKeystore')
+    def venueStorePassword = findProperty('venueStorePassword')
+    def venueKeyPassword = findProperty('venueKeyPassword')
+    def venueKeyAlias = findProperty('venueKeyAlias') ?: 'venue_companion'
+    def hasReleaseSigning = venueKeystore && venueStorePassword && venueKeyPassword
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(venueKeystore.toString())
+                storePassword venueStorePassword.toString()
+                keyAlias venueKeyAlias.toString()
+                keyPassword venueKeyPassword.toString()
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
+    }
+
+    buildFeatures {
+        compose true
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (!hasReleaseSigning) throw new GradleException('Release signing is not configured in user Gradle properties')
+            signingConfig signingConfigs.release
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+        }
+    }
+}
+
+dependencies {
+    implementation libs.androidx.core.ktx
+    implementation libs.androidx.lifecycle.runtime.ktx
+    implementation libs.androidx.activity.compose
+    implementation platform(libs.androidx.compose.bom)
+    implementation libs.androidx.ui
+    implementation libs.androidx.ui.graphics
+    implementation libs.androidx.material3
+    implementation libs.androidx.datastore.preferences
+
+    testImplementation libs.junit
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'androidx.test:core:1.6.1'
+    testImplementation 'androidx.test.ext:junit:1.2.1'
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}
