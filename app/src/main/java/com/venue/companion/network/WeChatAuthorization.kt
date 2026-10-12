@@ -175,7 +175,7 @@ object WeChatAuthorization {
 
                 if (isError) break
             } catch (e: Exception) {
-                Log.w(TAG, "auth.html request error for $url: ${e.message}")
+                Log.w(TAG, "auth.html request error: ${e.javaClass.simpleName}")
             }
         }
         lastResult
@@ -221,12 +221,12 @@ object WeChatAuthorization {
                 )
             }
         } catch (e: Exception) {
-            Log.w(TAG, "wechatAuth.html request error: ${e.message}")
+            Log.w(TAG, "wechatAuth.html request error: ${e.javaClass.simpleName}")
             OAuthTokenResult(
                 value = null,
                 serverId = null,
                 isErrorPage = false,
-                errorMessage = "网络连接异常：${e.message}"
+                errorMessage = "网络连接异常：${e.javaClass.simpleName}"
             )
         }
     }
@@ -284,7 +284,7 @@ object WeChatAuthorization {
                 }
             }
         } catch (e: Exception) {
-            DualExchangeResult.NetworkError("授权网络请求异常：${e.message}")
+            DualExchangeResult.NetworkError("授权网络请求异常：${e.javaClass.simpleName}")
         }
     }
 
@@ -321,7 +321,7 @@ object WeChatAuthorization {
                 SecondStageResult.Failed("未能换取第二步签到凭据，请重新扫码获取新链接")
             }
         } catch (e: Exception) {
-            SecondStageResult.NetworkError("第二步授权网络请求异常：${e.message}")
+            SecondStageResult.NetworkError("第二步授权网络请求异常：${e.javaClass.simpleName}")
         }
     }
 
