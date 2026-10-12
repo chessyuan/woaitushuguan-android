@@ -26,12 +26,12 @@ class VenueEngineMockNetworkTest {
         var getHandler: ((url: String, headers: Map<String, String>) -> HttpResponse)? = null
         var postHandler: ((url: String, body: String, headers: Map<String, String>) -> HttpResponse)? = null
 
-        override fun get(url: String, headers: Map<String, String>): HttpResponse {
+        override fun get(url: String, headers: Map<String, String>, followRedirects: Boolean): HttpResponse {
             return getHandler?.invoke(url, headers)
                 ?: HttpResponse(200, "1728748800", emptyMap())
         }
 
-        override fun post(url: String, body: String, headers: Map<String, String>): HttpResponse {
+        override fun post(url: String, body: String, headers: Map<String, String>, followRedirects: Boolean): HttpResponse {
             return postHandler?.invoke(url, body, headers)
                 ?: HttpResponse(200, """{"code":0,"msg":"扫码成功"}""", emptyMap())
         }

@@ -1,6 +1,7 @@
 package com.venue.companion.network
 
 import android.util.Log
+import com.venue.companion.data.SessionCredentials
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -44,6 +45,7 @@ data class CheckAuthResult(
     val message: String,
     val durationMs: Long,
     val newServerId: String? = null,
+    val newSessionId: String? = null,
     val type: ResultType = if (success) ResultType.SUCCESS else ResultType.FAILURE,
     val isAuthExpired: Boolean = (type == ResultType.AUTH_EXPIRED),
     val isNetworkError: Boolean = (type == ResultType.NETWORK_ERROR)
@@ -56,16 +58,17 @@ data class HttpResponse(
 )
 
 interface HttpTransport {
-    fun get(url: String, headers: Map<String, String>): HttpResponse
-    fun post(url: String, body: String, headers: Map<String, String>): HttpResponse
+    fun get(url: String, headers: Map<String, String> = emptyMap(), followRedirects: Boolean = true): HttpResponse
+    fun post(url: String, body: String, headers: Map<String, String> = emptyMap(), followRedirects: Boolean = true): HttpResponse
 }
 
 class DefaultHttpTransport : HttpTransport {
-    override fun get(url: String, headers: Map<String, String>): HttpResponse {
+    override fun get(url: String, headers: Map<String, String>, followRedirects: Boolean): HttpResponse {
         var conn: HttpURLConnection? = null
         try {
             val u = URL(url)
             conn = u.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = followRedirects
             conn.requestMethod = "GET"
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
@@ -80,11 +83,12 @@ class DefaultHttpTransport : HttpTransport {
         }
     }
 
-    override fun post(url: String, body: String, headers: Map<String, String>): HttpResponse {
+    override fun post(url: String, body: String, headers: Map<String, String>, followRedirects: Boolean): HttpResponse {
         var conn: HttpURLConnection? = null
         try {
             val u = URL(url)
             conn = u.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = followRedirects
             conn.requestMethod = "POST"
             conn.doOutput = true
             conn.connectTimeout = 8000
@@ -150,7 +154,7 @@ object VenueEngine {
         return if (value.length <= 8) "****" else value.take(4) + "****" + value.takeLast(4)
     }
 
-    private fun commonHeaders(): Map<String, String> {
+    fun commonHeaders(): Map<String, String> {
         return mapOf(
             "User-Agent" to TRACEINT_UA,
             "Referer" to MINIPROGRAM_REFERER,
@@ -166,7 +170,8 @@ object VenueEngine {
         minor: Int = 7
     ): OperationResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
-        if (sessionId.isBlank()) {
+        val creds = SessionCredentials.fromRaw(sessionId)
+        if (creds.wechatSessId.isBlank()) {
             return@withContext OperationResult(
                 success = false,
                 message = "未配置有效授权凭证",
@@ -217,7 +222,7 @@ object VenueEngine {
             val devicesJson = devicesArr.toString()
 
             // 4. POST sign request
-            val body = "t=" + URLEncoder.encode(sessionId, "UTF-8") +
+            val body = "t=" + URLEncoder.encode(creds.rawToken, "UTF-8") +
                     "&devices=" + URLEncoder.encode(devicesJson, "UTF-8") +
                     "&pass=" + URLEncoder.encode(password, "UTF-8")
 
@@ -294,7 +299,8 @@ object VenueEngine {
         serverId: String
     ): CheckAuthResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
-        if (sessionId.isBlank()) {
+        val creds = SessionCredentials.fromRaw(sessionId, serverId)
+        if (creds.wechatSessId.isBlank()) {
             return@withContext CheckAuthResult(
                 success = false,
                 message = "未配置授权凭证",
@@ -305,18 +311,14 @@ object VenueEngine {
 
         try {
             Log.d(TAG, "Checking authorization")
-            var cookieHeader = "wechatSESS_ID=$sessionId"
-            if (serverId.isNotBlank()) {
-                cookieHeader += "; SERVERID=$serverId"
-            }
-
-            val body = "t=" + URLEncoder.encode(sessionId, "UTF-8")
+            val cookieHeader = creds.toCookieHeader()
+            val body = "t=" + URLEncoder.encode(creds.rawToken, "UTF-8")
             val headers = commonHeaders().toMutableMap().apply {
                 put("Content-Type", "application/x-www-form-urlencoded")
                 put("Cookie", cookieHeader)
             }
 
-            val resp = transport.post(DEVICES_URL, body, headers)
+            val resp = transport.post(DEVICES_URL, body, headers, followRedirects = false)
             val duration = System.currentTimeMillis() - startTime
 
             if (resp.statusCode !in 200..299) {
@@ -342,15 +344,26 @@ object VenueEngine {
             val code = json.optInt("code", -1)
 
             var newSrv: String? = null
-            val setCookieList = resp.headers["Set-Cookie"] ?: emptyList()
+            var newSessId: String? = null
+            val setCookieList = resp.headers.entries
+                .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+                .flatMap { it.value }
+
             for (cookieHeaderLine in setCookieList) {
                 val parts = cookieHeaderLine.split(";")
                 if (parts.isNotEmpty()) {
                     val pair = parts[0].split("=", limit = 2)
-                    if (pair.size == 2 && pair[0].trim() == "SERVERID") {
-                        val candidate = pair[1].trim()
-                        if (candidate.length in 1..256 && candidate.matches(Regex("[a-zA-Z0-9_.|:-]+"))) {
-                            newSrv = candidate
+                    if (pair.size == 2) {
+                        val cookieName = pair[0].trim()
+                        val cookieVal = pair[1].trim()
+                        if (cookieName.equals("SERVERID", ignoreCase = true)) {
+                            if (cookieVal.length in 1..256 && cookieVal.matches(Regex("[a-zA-Z0-9_.|:=-]+"))) {
+                                newSrv = cookieVal
+                            }
+                        } else if (cookieName.equals("wechatSESS_ID", ignoreCase = true)) {
+                            if (cookieVal.length in 16..512 && cookieVal.matches(Regex("[a-zA-Z0-9_.-]+"))) {
+                                newSessId = cookieVal
+                            }
                         }
                     }
                 }
@@ -362,6 +375,7 @@ object VenueEngine {
                     message = "授权状态有效",
                     durationMs = duration,
                     newServerId = newSrv,
+                    newSessionId = newSessId,
                     type = ResultType.SUCCESS
                 )
             } else {

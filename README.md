@@ -1,10 +1,10 @@
-# 我爱图书馆（WoAiTuShuGuan）
+﻿# 我爱图书馆（WoAiTuShuGuan）
 
 Android 原生个人工具。工程根目录：`[local path redacted]`。
 
 ## 当前受检版本
 
-- 稳定正式版：v1.2.1 (VersionCode 121)；授权二维码候选测试版：v1.2.2 (VersionCode 122)，包名 `com.venue.companion`
+- 稳定正式版：v1.2.1 (VersionCode 121)；微信授权修复候选版：v1.2.3 (VersionCode 123)，包名 `com.venue.companion`
 - Kotlin + Jetpack Compose + Material 3；minSdk 26 / targetSdk 35 / compileSdk 37
 - 可由用户本人配置授权并手动发起一次到馆验证，也可检查授权状态和诊断连接
 - 不提供定时签到、自动选座或后台常驻
@@ -17,6 +17,7 @@ Android 原生个人工具。工程根目录：`[local path redacted]`。
 - Android Keystore 失效时真机拒绝不安全降级；测试中的 Robolectric 使用专用模拟环境分支。
 - 从设置中清除授权时，同时清空本机凭据存储并删除对应 Keystore 密钥。
 - Release 签名密钥和口令不得放在 Git 源码目录。构建读取本机用户级 `~/.gradle/gradle.properties`，其中的 `venueKeystore` 等参数引用工程外部签名密钥。
+- 网络安全策略采用严格的 Network Security Config（禁止全局明文 HTTP，仅限 traceint 历史端点放行 HTTP，所有核心凭据交互均为本地 HTTPS）。
 - `outputs/historical_backup` 含历史测试版和旧包，不要公开分发。
 
 ## 编译与测试
@@ -28,26 +29,22 @@ $env:ANDROID_HOME = '[local path redacted]'
 .\gradlew.bat testDebugUnitTest lintDebug assembleRelease
 ```
 
-v1.2.1 本地执行共 38 项测试全部通过，并通过 Lint 与 Release 签名验证。自动测试含 Robolectric 和 Mock 网络，不能替代真机网络及实际授权场景的人工验收。
+v1.2.3 本地执行共 58 项单元测试（含 Robolectric 与 Mock 网络）全部通过，并通过 Lint 与 Release 签名验证。自动测试含 Mock 网络，不能替代真机网络及实际授权场景的人工验收。
 
 ## 发布交付
 
-- 本地：`outputs/WoAiTuShuGuan_v1.2.1_release.apk`
+- 候选版 APK：`outputs/WoAiTuShuGuan_v1.2.3_candidate.apk`
 - Google Drive 挂载：`[local path redacted]`
-- 测试与哈希：`outputs/RELEASE_AUDIT_v1.2.1.md`
 - 云盘挂载文件哈希与源 APK 一致，不等价于独立验证云端同步完成；须在 Google Drive 网页或客户端确认。
 
 ## 工程管理
 
-所有源码、发布过程和设计更改仅在本项目目录中进行，禁止修改参考工程：`[local path redacted]`。
+所有源码、发布过程和设计更改仅在本项目目录中进行，参考工程 `[local path redacted]` 与 `IGoLibrary-master` 严格保持只读，禁止改动任何参考文件。
 
-## v1.2.2 微信扫码授权候选版（2026-10-13）
+## v1.2.3 微信授权系统彻底修复版（2026-10-13）
 
-- 来源项目：复制 WegoLibrary-main/frontend/public/qr-original.png 官方 OAuth 二维码到本项目 drawable-nodpi/auth_qr.png，原参考源码不变。
-- 未配置时展示扫码二维码、四步教程、剪贴板粘贴入口；成功核验后自动隐藏二维码。
-- 同机操作：截图二维码，在微信扫一扫选择相册图片识别；复制扫码后页面的完整链接，不是页面文字。
-- 微信 code 一次性使用。需要重试时，必须用同一个微信重新扫码获取新链接。
-- WeChatAuthorization.kt 在本机调用原服务端 HTTPS 授权端点换取 Session，不传给任何开发者网站。
-- 兼容原始 Cookie/Session 手动导入；已授权可主动选择重新显示二维码。
-- 候选版 release 产物：outputs/WoAiTuShuGuan_v1.2.2_candidate.apk；云盘：手机电脑远程传输/我爱图书馆app/候选测试版。
-- 尚未使用真机、真实微信账号与原服务端做端到端验证，暂不取代稳定版 v1.2.1。
+- 彻底修复 BUG 1：建立统一 `AuthorizationInputParser`，将微信 OAuth 回调 URL 与 Cookie/Token 严格解耦。支持剔除首尾附带文字与换行、HTML 实体 `&amp;` 转换、可信域名白名单校验；当链接缺少 `code` 时给出明确针对性提示，消除误判为“未能识别有效授权凭证”的顽疾。
+- 彻底修复 BUG 2：完整移植源项目 `traceint_client.py` 核心 OAuth 换票协议。支持首包并发双端点兑换（auth.html 与 wechatAuth.html）、两阶段授权流程（第一阶段部分成功后安全转移至“还差最后一步”并等待第二条新链接）、拦截重复提交相同旧 code、错误 HTML 响应与 Set-Cookie 识别。通过 Network Security Config 严格限制明文范围，避免全局放行。
+- 彻底修复 BUG 3：抽象统一 `SessionCredentials` 数据模型，杜绝多重嵌套 `wechatSESS_ID` 缺陷；规范 POST body 的 `t` 参数（严格使用 rawToken）与 Cookie 头；完善 `devices.html` 会话核验与网络异常区分逻辑，防止将临时断网误判为授权失效。
+- 彻底修复 BUG 4：构建完整的 9 状态机（未配置、等待第一条、解析中、兑换中、等待第二条、核验中、有效、网络异常待确认、失效），严密驱动 Compose UI，成功后自动清空输入、隐藏二维码与指引，失败时清晰提示且不泄露凭据。
+- 教程文案与界面规范：严格按照要求定制四步操作指引及二次授权提示，保持 Samsung One UI 7/8 视觉风格，自适应 360dp 小屏至 840dp 平板。

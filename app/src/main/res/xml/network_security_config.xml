@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Default: all cleartext HTTP traffic is strictly forbidden -->
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Only traceint domain is permitted for legacy HTTP auth.html endpoint -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">traceint.com</domain>
+    </domain-config>
+</network-security-config>

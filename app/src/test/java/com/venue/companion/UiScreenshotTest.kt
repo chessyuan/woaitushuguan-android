@@ -14,6 +14,7 @@ import com.venue.companion.data.AuthParseResult
 import com.venue.companion.data.ConfigManager
 import com.venue.companion.ui.MainScreen
 import com.venue.companion.ui.MainViewModel
+import com.venue.companion.ui.AuthUiState
 import com.venue.companion.ui.components.SettingsBottomSheet
 import com.venue.companion.ui.theme.ThemeManager
 import com.venue.companion.ui.theme.ThemeMode
@@ -246,4 +247,64 @@ class UiScreenshotTest {
         saveBitmap(bitmap, "10_wechat_authorization_guide.png")
     }
 
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun testCaptureWeChatAuthSecondStageAwaiting() {
+        themeManager.setThemeMode(ThemeMode.LIGHT)
+        composeTestRule.setContent {
+            WoAiTuShuGuanTheme(themeManager = themeManager) {
+                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                SettingsBottomSheet(
+                    sheetState = sheetState,
+                    isConfigured = false,
+                    authState = AuthUiState.AWAITING_SECOND_LINK,
+                    awaitingSecondLink = true,
+                    authImportStatus = null,
+                    onDismissRequest = {},
+                    onSaveAuth = { AuthParseResult(null, null, false) },
+                    onCheckAuth = {},
+                    onClearAuth = {},
+                    onRunDiagnostic = {},
+                    diagnosticResult = null,
+                    isDiagnosing = false,
+                    closeIcon = painterResource(R.drawable.ic_x),
+                    checkIcon = painterResource(R.drawable.ic_check),
+                    isChecking = false
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        val bitmap = composeTestRule.onRoot().captureToImage().asAndroidBitmap()
+        saveBitmap(bitmap, "11_wechat_auth_second_stage_awaiting.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun testCaptureWeChatAuthValidQrHidden() {
+        themeManager.setThemeMode(ThemeMode.LIGHT)
+        composeTestRule.setContent {
+            WoAiTuShuGuanTheme(themeManager = themeManager) {
+                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                SettingsBottomSheet(
+                    sheetState = sheetState,
+                    isConfigured = true,
+                    authState = AuthUiState.VALID,
+                    authImportStatus = "微信授权成功，二维码已自动隐藏",
+                    onDismissRequest = {},
+                    onSaveAuth = { AuthParseResult(null, null, false) },
+                    onCheckAuth = {},
+                    onClearAuth = {},
+                    onRunDiagnostic = {},
+                    diagnosticResult = null,
+                    isDiagnosing = false,
+                    closeIcon = painterResource(R.drawable.ic_x),
+                    checkIcon = painterResource(R.drawable.ic_check),
+                    isChecking = false
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        val bitmap = composeTestRule.onRoot().captureToImage().asAndroidBitmap()
+        saveBitmap(bitmap, "12_wechat_auth_valid_qr_hidden.png")
+    }
 }

@@ -113,10 +113,12 @@ fun MainScreen(
                     ) {
                         val currentBadge = when {
                             uiState.isPerformingCheckIn -> BadgeState.PROCESSING
-                            uiState.isCheckingAuth -> BadgeState.CHECKING
-                            uiState.authState == AuthUiState.UNCONFIGURED -> BadgeState.UNCONFIGURED
+                            uiState.isCheckingAuth || uiState.authState == AuthUiState.VERIFYING -> BadgeState.CHECKING
+                            uiState.authState == AuthUiState.UNCONFIGURED || uiState.authState == AuthUiState.AWAITING_FIRST_LINK -> BadgeState.UNCONFIGURED
                             uiState.authState == AuthUiState.VALID -> BadgeState.VALID
-                            uiState.authState == AuthUiState.EXPIRED -> BadgeState.EXPIRED
+                            uiState.authState == AuthUiState.FAILED_OR_EXPIRED -> BadgeState.EXPIRED
+                            uiState.authState == AuthUiState.AWAITING_SECOND_LINK -> BadgeState.CONFIGURED_PENDING
+                            uiState.authState == AuthUiState.NETWORK_ERROR_PENDING -> BadgeState.CONFIGURED_PENDING
                             else -> BadgeState.CONFIGURED_PENDING
                         }
 
@@ -126,16 +128,18 @@ fun MainScreen(
 
                         Text(
                             text = when (uiState.authState) {
-                                AuthUiState.UNCONFIGURED ->
+                                AuthUiState.UNCONFIGURED, AuthUiState.AWAITING_FIRST_LINK ->
                                     "尚未配置个人授权。请点击下方按钮快速配置凭证。"
                                 AuthUiState.VALID ->
                                     "授权状态有效。可在需要时手动点击进行单次到馆验证。"
-                                AuthUiState.EXPIRED ->
+                                AuthUiState.FAILED_OR_EXPIRED ->
                                     "个人授权已失效或过期，请点击右上角设置重新导入。"
-                                AuthUiState.CHECKING ->
+                                AuthUiState.VERIFYING, AuthUiState.EXCHANGING, AuthUiState.PARSING ->
                                     "正在向服务端验证授权有效性，请稍候..."
-                                AuthUiState.CONFIGURED_PENDING ->
-                                    "个人授权已安全加密保存。点击下方按钮即可提交到馆验证。"
+                                AuthUiState.AWAITING_SECOND_LINK ->
+                                    "第一步授权已完成，还差最后一步，请重新扫码并粘贴第二条新链接。"
+                                AuthUiState.NETWORK_ERROR_PENDING ->
+                                    "网络异常，授权状态待确认。请稍后点击检查授权状态。"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -253,7 +257,8 @@ fun MainScreen(
             SettingsBottomSheet(
                 sheetState = sheetState,
                 isConfigured = uiState.isConfigured,
-                isAuthExpired = uiState.authState == AuthUiState.EXPIRED,
+                authState = uiState.authState,
+                isAuthExpired = uiState.authState == AuthUiState.FAILED_OR_EXPIRED,
                 isImportingAuth = uiState.isImportingAuth,
                 awaitingSecondLink = uiState.awaitingSecondLink,
                 authImportStatus = uiState.authImportStatus,
@@ -263,8 +268,10 @@ fun MainScreen(
                 },
                 onCheckAuth = { viewModel.checkAuth() },
                 onClearAuth = { viewModel.clearAuth() },
+                onStartReauthorize = { viewModel.startReauthorization() },
                 onRunDiagnostic = { viewModel.runDiagnostic() },
                 diagnosticResult = uiState.diagnosticResult,
+                lastDiagnosticTrace = uiState.lastDiagnosticTrace,
                 isDiagnosing = uiState.isDiagnosing,
                 closeIcon = painterResource(R.drawable.ic_x),
                 checkIcon = painterResource(R.drawable.ic_check),

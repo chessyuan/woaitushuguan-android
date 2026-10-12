@@ -3,9 +3,13 @@ package com.venue.companion.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.venue.companion.data.AuthParseResult
-import com.venue.companion.data.AuthValidator
+import com.venue.companion.data.AuthorizationInputParser
 import com.venue.companion.data.ConfigManager
+import com.venue.companion.data.ParsedAuthInput
+import com.venue.companion.data.SessionCredentials
+import com.venue.companion.network.DualExchangeResult
 import com.venue.companion.network.ResultType
+import com.venue.companion.network.SecondStageResult
 import com.venue.companion.network.VenueEngine
 import com.venue.companion.network.WeChatAuthorization
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,26 +23,37 @@ import kotlinx.coroutines.sync.Mutex
 
 enum class AuthUiState {
     UNCONFIGURED,
-    CONFIGURED_PENDING,
-    CHECKING,
+    AWAITING_FIRST_LINK,
+    PARSING,
+    EXCHANGING,
+    AWAITING_SECOND_LINK,
+    VERIFYING,
     VALID,
-    EXPIRED
+    NETWORK_ERROR_PENDING,
+    FAILED_OR_EXPIRED
 }
 
 data class MainUiState(
     val isConfigured: Boolean = false,
     val authState: AuthUiState = AuthUiState.UNCONFIGURED,
+    val pendingCode: String? = null,
     val isPerformingCheckIn: Boolean = false,
     val isCheckingAuth: Boolean = false,
     val isDiagnosing: Boolean = false,
     val isImportingAuth: Boolean = false,
-    val awaitingSecondLink: Boolean = false,
     val authImportStatus: String? = null,
+    val lastDiagnosticTrace: String? = null,
     val lastOperationTime: String = "暂无",
     val lastOperationResult: String = "未执行",
     val lastResultType: ResultType = ResultType.UNKNOWN,
     val diagnosticResult: String? = null
-)
+) {
+    val awaitingSecondLink: Boolean
+        get() = authState == AuthUiState.AWAITING_SECOND_LINK
+
+    val isAuthExpired: Boolean
+        get() = authState == AuthUiState.FAILED_OR_EXPIRED
+}
 
 class MainViewModel(private val config: ConfigManager) : ViewModel() {
 
@@ -47,7 +62,7 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
     private val _uiState = MutableStateFlow(
         MainUiState(
             isConfigured = config.isConfigured,
-            authState = if (config.isConfigured) AuthUiState.CONFIGURED_PENDING else AuthUiState.UNCONFIGURED,
+            authState = if (config.isConfigured) AuthUiState.VALID else AuthUiState.UNCONFIGURED,
             lastOperationTime = config.lastOperationTime,
             lastOperationResult = config.lastOperationResult,
             lastResultType = if (config.lastOperationSuccess) ResultType.SUCCESS else ResultType.UNKNOWN
@@ -76,7 +91,7 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
 
                 val nextAuthState = when {
                     result.success -> AuthUiState.VALID
-                    result.isAuthExpired -> AuthUiState.EXPIRED
+                    result.isAuthExpired -> AuthUiState.FAILED_OR_EXPIRED
                     else -> _uiState.value.authState
                 }
 
@@ -105,15 +120,17 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                 val prevAuthState = _uiState.value.authState
                 _uiState.value = _uiState.value.copy(
                     isCheckingAuth = true,
-                    authState = AuthUiState.CHECKING
+                    authState = AuthUiState.VERIFYING
                 )
                 val result = VenueEngine.checkAuth(config.sessionId, config.serverId)
 
                 result.newServerId?.let { config.serverId = it }
+                result.newSessionId?.let { config.sessionId = it }
 
                 val nextAuthState = when {
                     result.success -> AuthUiState.VALID
-                    result.isAuthExpired -> AuthUiState.EXPIRED
+                    result.isAuthExpired -> AuthUiState.FAILED_OR_EXPIRED
+                    result.isNetworkError -> AuthUiState.NETWORK_ERROR_PENDING
                     else -> prevAuthState
                 }
 
@@ -128,81 +145,265 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
         }
     }
 
+    fun startReauthorization() {
+        _uiState.value = _uiState.value.copy(
+            authState = AuthUiState.AWAITING_FIRST_LINK,
+            pendingCode = null,
+            authImportStatus = null
+        )
+    }
+
     fun saveAuth(rawInput: String): AuthParseResult {
-        if (WeChatAuthorization.isOAuthCallback(rawInput)) {
-            if (_uiState.value.isImportingAuth) {
-                return AuthParseResult(null, null, false, "正在处理上一条授权链接，请稍候")
-            }
-            if (WeChatAuthorization.parseCallback(rawInput) == null) {
-                return AuthParseResult(null, null, false, "请复制微信官方授权页面的完整链接")
-            }
-            _uiState.value = _uiState.value.copy(
-                isImportingAuth = true, awaitingSecondLink = false,
-                authImportStatus = "正在兑换微信授权，请不要重复提交同一条链接…"
-            )
-            viewModelScope.launch {
-                if (!mutex.tryLock()) {
-                    _uiState.value = _uiState.value.copy(
-                        isImportingAuth = false, authImportStatus = "其他操作正在进行，请稍后重新扫码"
-                    )
-                    return@launch
+        if (_uiState.value.isImportingAuth) {
+            return AuthParseResult(null, null, false, "正在处理授权，请稍候…")
+        }
+
+        val wasAwaitingSecondLink = _uiState.value.awaitingSecondLink && !_uiState.value.pendingCode.isNullOrBlank()
+        val pendingCodeBefore = _uiState.value.pendingCode
+
+        _uiState.value = _uiState.value.copy(
+            authState = AuthUiState.PARSING,
+            isImportingAuth = true
+        )
+
+        val parsed = AuthorizationInputParser.parse(rawInput)
+
+        when (parsed) {
+            is ParsedAuthInput.Invalid -> {
+                val fallbackState = if (_uiState.value.awaitingSecondLink) {
+                    AuthUiState.AWAITING_SECOND_LINK
+                } else if (config.isConfigured) {
+                    _uiState.value.authState
+                } else {
+                    AuthUiState.UNCONFIGURED
                 }
-                try {
-                    val exchanged = WeChatAuthorization.exchange(rawInput)
-                    if (exchanged.sessionId == null) {
-                        _uiState.value = _uiState.value.copy(
-                            isImportingAuth = false, awaitingSecondLink = exchanged.needsFreshLink,
-                            authImportStatus = exchanged.message
-                        )
-                        return@launch
-                    }
-                    val checked = VenueEngine.checkAuth(exchanged.sessionId, exchanged.serverId)
-                    if (!checked.success) {
-                        _uiState.value = _uiState.value.copy(
-                            isImportingAuth = false, awaitingSecondLink = true,
-                            authImportStatus = if (checked.isNetworkError)
-                                "会话已获取，但网络核验失败，请检查网络后重新扫码"
-                            else "本次会话核验未通过，请用同一个微信重新扫码、粘贴新链接"
-                        )
+                _uiState.value = _uiState.value.copy(
+                    isImportingAuth = false,
+                    authState = fallbackState,
+                    authImportStatus = parsed.userFriendlyReason,
+                    lastDiagnosticTrace = parsed.diagnostics
+                )
+                return AuthParseResult(null, null, false, parsed.userFriendlyReason, diagnostics = parsed.diagnostics)
+            }
+
+            is ParsedAuthInput.CookieCredentials, is ParsedAuthInput.RawToken -> {
+                val creds = when (parsed) {
+                    is ParsedAuthInput.CookieCredentials -> parsed.credentials
+                    is ParsedAuthInput.RawToken -> parsed.credentials
+                }
+
+                _uiState.value = _uiState.value.copy(
+                    authState = AuthUiState.VERIFYING,
+                    authImportStatus = "已识别会话凭证，正在向服务端核验状态…",
+                    lastDiagnosticTrace = if (parsed is ParsedAuthInput.CookieCredentials) parsed.diagnostics else (parsed as ParsedAuthInput.RawToken).diagnostics
+                )
+
+                viewModelScope.launch {
+                    if (!mutex.tryLock()) {
+                        _uiState.value = _uiState.value.copy(isImportingAuth = false)
                         return@launch
                     }
                     try {
-                        config.saveAuth(exchanged.sessionId, checked.newServerId ?: exchanged.serverId)
-                        _uiState.value = _uiState.value.copy(
-                            isConfigured = true, authState = AuthUiState.VALID,
-                            isImportingAuth = false, awaitingSecondLink = false,
-                            authImportStatus = "微信授权成功，二维码已自动隐藏"
-                        )
-                        _snackbarEvent.emit("微信授权成功")
-                    } catch (_: Exception) {
-                        _uiState.value = _uiState.value.copy(
-                            isImportingAuth = false, authImportStatus = "本机安全存储不可用，授权未保存"
-                        )
+                        val checked = VenueEngine.checkAuth(creds.wechatSessId, creds.serverId)
+                        if (checked.success) {
+                            config.saveAuth(checked.newSessionId ?: creds.wechatSessId, checked.newServerId ?: creds.serverId)
+                            _uiState.value = _uiState.value.copy(
+                                isConfigured = true,
+                                authState = AuthUiState.VALID,
+                                isImportingAuth = false,
+                                pendingCode = null,
+                                authImportStatus = "授权状态有效，凭据已安全保存"
+                            )
+                            _snackbarEvent.emit("授权配置已保存并核验成功")
+                        } else if (checked.isNetworkError) {
+                            config.saveAuth(creds.wechatSessId, creds.serverId)
+                            _uiState.value = _uiState.value.copy(
+                                isConfigured = true,
+                                authState = AuthUiState.NETWORK_ERROR_PENDING,
+                                isImportingAuth = false,
+                                pendingCode = null,
+                                authImportStatus = "凭据已保存，但网络核验未完成：${checked.message}。请稍后点击检查授权"
+                            )
+                            _snackbarEvent.emit("凭据已保存，网络核验待确认")
+                        } else {
+                            _uiState.value = _uiState.value.copy(
+                                isImportingAuth = false,
+                                authState = AuthUiState.FAILED_OR_EXPIRED,
+                                authImportStatus = "凭据核验未通过：${checked.message}"
+                            )
+                        }
+                    } finally {
+                        mutex.unlock()
                     }
-                } finally {
-                    mutex.unlock()
                 }
+                return AuthParseResult(creds.wechatSessId, creds.serverId, true)
             }
-            return AuthParseResult(null, null, true)
+
+            is ParsedAuthInput.WeChatCallback -> {
+                if (wasAwaitingSecondLink) {
+                    val pending = pendingCodeBefore
+                    if (parsed.code == pending) {
+                        _uiState.value = _uiState.value.copy(
+                            isImportingAuth = false,
+                            authState = AuthUiState.AWAITING_SECOND_LINK,
+                            authImportStatus = "第二步需要重新授权生成一条新链接，请重新扫码，不能重复使用旧链接！"
+                        )
+                        return AuthParseResult(null, null, false, "第二步需要重新授权生成一条新链接，请重新扫码，不能重复使用旧链接！")
+                    }
+
+                    _uiState.value = _uiState.value.copy(
+                        authState = AuthUiState.EXCHANGING,
+                        authImportStatus = "正在使用第二条新链接兑换签到会话…"
+                    )
+
+                    viewModelScope.launch {
+                        if (!mutex.tryLock()) {
+                            _uiState.value = _uiState.value.copy(isImportingAuth = false)
+                            return@launch
+                        }
+                        try {
+                            when (val secondRes = WeChatAuthorization.exchangeSecondLink(parsed.code, parsed.state, pending)) {
+                                is SecondStageResult.Success -> {
+                                    _uiState.value = _uiState.value.copy(
+                                        authState = AuthUiState.VERIFYING,
+                                        authImportStatus = "已获取签到会话，正在核验授权…"
+                                    )
+                                    val checked = VenueEngine.checkAuth(secondRes.wechatSessId, secondRes.serverId)
+                                    if (checked.success) {
+                                        config.saveAuth(checked.newSessionId ?: secondRes.wechatSessId, checked.newServerId ?: secondRes.serverId)
+                                        _uiState.value = _uiState.value.copy(
+                                            isConfigured = true,
+                                            authState = AuthUiState.VALID,
+                                            isImportingAuth = false,
+                                            pendingCode = null,
+                                            authImportStatus = "微信授权成功，二维码已自动隐藏"
+                                        )
+                                        _snackbarEvent.emit("微信授权成功")
+                                    } else if (checked.isNetworkError) {
+                                        config.saveAuth(secondRes.wechatSessId, secondRes.serverId)
+                                        _uiState.value = _uiState.value.copy(
+                                            isConfigured = true,
+                                            authState = AuthUiState.NETWORK_ERROR_PENDING,
+                                            isImportingAuth = false,
+                                            pendingCode = null,
+                                            authImportStatus = "会话已获取，但网络核验未完成（${checked.message}），请稍后点击检查授权"
+                                        )
+                                        _snackbarEvent.emit("微信授权已获取，网络核验待确认")
+                                    } else {
+                                        _uiState.value = _uiState.value.copy(
+                                            isImportingAuth = false,
+                                            authState = AuthUiState.FAILED_OR_EXPIRED,
+                                            authImportStatus = "会话核验未通过：${checked.message}，请重新扫码获取新链接"
+                                        )
+                                    }
+                                }
+                                is SecondStageResult.SameCodeRejected -> {
+                                    _uiState.value = _uiState.value.copy(
+                                        isImportingAuth = false,
+                                        authState = AuthUiState.AWAITING_SECOND_LINK,
+                                        authImportStatus = secondRes.message
+                                    )
+                                }
+                                is SecondStageResult.Failed -> {
+                                    _uiState.value = _uiState.value.copy(
+                                        isImportingAuth = false,
+                                        authState = AuthUiState.FAILED_OR_EXPIRED,
+                                        authImportStatus = secondRes.message
+                                    )
+                                }
+                                is SecondStageResult.NetworkError -> {
+                                    _uiState.value = _uiState.value.copy(
+                                        isImportingAuth = false,
+                                        authState = AuthUiState.NETWORK_ERROR_PENDING,
+                                        authImportStatus = secondRes.message
+                                    )
+                                }
+                            }
+                        } finally {
+                            mutex.unlock()
+                        }
+                    }
+                    return AuthParseResult(null, null, true, isWeChatOAuthCallback = true, weChatCallback = parsed)
+                }
+
+                // First Stage: Dual exchange
+                _uiState.value = _uiState.value.copy(
+                    authState = AuthUiState.EXCHANGING,
+                    authImportStatus = "正在兑换微信授权，请不要重复提交同一条链接…"
+                )
+
+                viewModelScope.launch {
+                    if (!mutex.tryLock()) {
+                        _uiState.value = _uiState.value.copy(isImportingAuth = false)
+                        return@launch
+                    }
+                    try {
+                        val dualRes = WeChatAuthorization.exchangeDual(parsed.code, parsed.state)
+                        when (dualRes) {
+                            is DualExchangeResult.Success -> {
+                                _uiState.value = _uiState.value.copy(
+                                    authState = AuthUiState.VERIFYING,
+                                    authImportStatus = "已获取签到凭据，正在核验授权…"
+                                )
+                                val checked = VenueEngine.checkAuth(dualRes.wechatSessId, dualRes.serverId)
+                                if (checked.success) {
+                                    config.saveAuth(checked.newSessionId ?: dualRes.wechatSessId, checked.newServerId ?: dualRes.serverId)
+                                    _uiState.value = _uiState.value.copy(
+                                        isConfigured = true,
+                                        authState = AuthUiState.VALID,
+                                        isImportingAuth = false,
+                                        pendingCode = null,
+                                        authImportStatus = "微信授权成功，二维码已自动隐藏"
+                                    )
+                                    _snackbarEvent.emit("微信授权成功")
+                                } else if (checked.isNetworkError) {
+                                    config.saveAuth(dualRes.wechatSessId, dualRes.serverId)
+                                    _uiState.value = _uiState.value.copy(
+                                        isConfigured = true,
+                                        authState = AuthUiState.NETWORK_ERROR_PENDING,
+                                        isImportingAuth = false,
+                                        pendingCode = null,
+                                        authImportStatus = "会话已获取，但网络核验未完成（${checked.message}），请稍后点击检查授权"
+                                    )
+                                    _snackbarEvent.emit("微信授权已获取，网络核验待确认")
+                                } else {
+                                    _uiState.value = _uiState.value.copy(
+                                        isImportingAuth = false,
+                                        authState = AuthUiState.FAILED_OR_EXPIRED,
+                                        authImportStatus = "本次会话核验未通过，请用同一个微信重新扫码、粘贴新链接"
+                                    )
+                                }
+                            }
+                            is DualExchangeResult.RequiresSecondLink -> {
+                                _uiState.value = _uiState.value.copy(
+                                    isImportingAuth = false,
+                                    authState = AuthUiState.AWAITING_SECOND_LINK,
+                                    pendingCode = dualRes.pendingCode,
+                                    authImportStatus = "第一次授权已完成，请使用同一个微信重新扫码，并粘贴第二条新链接。"
+                                )
+                            }
+                            is DualExchangeResult.Failed -> {
+                                _uiState.value = _uiState.value.copy(
+                                    isImportingAuth = false,
+                                    authState = AuthUiState.FAILED_OR_EXPIRED,
+                                    authImportStatus = dualRes.message
+                                )
+                            }
+                            is DualExchangeResult.NetworkError -> {
+                                _uiState.value = _uiState.value.copy(
+                                    isImportingAuth = false,
+                                    authState = AuthUiState.NETWORK_ERROR_PENDING,
+                                    authImportStatus = dualRes.message
+                                )
+                            }
+                        }
+                    } finally {
+                        mutex.unlock()
+                    }
+                }
+                return AuthParseResult(null, null, true, isWeChatOAuthCallback = true, weChatCallback = parsed)
+            }
         }
-        val result = AuthValidator.parseAndValidate(rawInput)
-        if (result.isValid && !result.sessionId.isNullOrBlank()) {
-            try {
-                config.saveAuth(result.sessionId, result.serverId ?: "")
-            } catch (_: Exception) {
-                return AuthParseResult(null, null, false, "本机安全存储不可用，无法保存授权")
-            }
-            _uiState.value = _uiState.value.copy(
-                isConfigured = true,
-                authState = AuthUiState.CONFIGURED_PENDING,
-                awaitingSecondLink = false,
-                authImportStatus = "凭据已保存，点击检查授权状态确认有效性" 
-            )
-            viewModelScope.launch {
-                _snackbarEvent.emit("授权配置已保存")
-            }
-        }
-        return result
     }
 
     fun clearAuth() {
@@ -215,8 +416,9 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
         _uiState.value = _uiState.value.copy(
             isConfigured = false,
             authState = AuthUiState.UNCONFIGURED,
-            awaitingSecondLink = false,
+            pendingCode = null,
             authImportStatus = null,
+            lastDiagnosticTrace = null,
             lastOperationTime = config.lastOperationTime,
             lastOperationResult = config.lastOperationResult,
             lastResultType = ResultType.UNKNOWN

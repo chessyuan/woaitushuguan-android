@@ -6,7 +6,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,8 +31,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -68,12 +65,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.venue.companion.R
 import com.venue.companion.data.AuthParseResult
-import com.venue.companion.ui.design.AppSpacing
+import com.venue.companion.ui.AuthUiState
 import com.venue.companion.ui.theme.LocalThemeManager
 import com.venue.companion.ui.theme.LocalThemeState
 import com.venue.companion.ui.theme.PRESET_COLORS
@@ -84,16 +80,19 @@ import com.venue.companion.ui.theme.ThemeMode
 fun SettingsBottomSheet(
     sheetState: SheetState,
     isConfigured: Boolean,
-    isAuthExpired: Boolean = false,
+    authState: AuthUiState = if (isConfigured) AuthUiState.VALID else AuthUiState.UNCONFIGURED,
+    isAuthExpired: Boolean = authState == AuthUiState.FAILED_OR_EXPIRED,
     isImportingAuth: Boolean = false,
-    awaitingSecondLink: Boolean = false,
+    awaitingSecondLink: Boolean = authState == AuthUiState.AWAITING_SECOND_LINK,
     authImportStatus: String? = null,
     onDismissRequest: () -> Unit,
     onSaveAuth: (rawInput: String) -> AuthParseResult,
     onCheckAuth: () -> Unit,
     onClearAuth: () -> Unit,
+    onStartReauthorize: () -> Unit = {},
     onRunDiagnostic: () -> Unit,
     diagnosticResult: String?,
+    lastDiagnosticTrace: String? = null,
     isDiagnosing: Boolean,
     closeIcon: Painter,
     checkIcon: Painter,
@@ -103,9 +102,12 @@ fun SettingsBottomSheet(
     val themeState = LocalThemeState.current
     val clipboardManager = LocalClipboardManager.current
     var showReauthorize by remember { mutableStateOf(false) }
-    val showGuide = !isConfigured || isAuthExpired || showReauthorize || awaitingSecondLink
-    LaunchedEffect(isConfigured, authImportStatus) {
-        if (isConfigured && authImportStatus?.contains("授权成功") == true) {
+
+    val isAuthValid = isConfigured && authState == AuthUiState.VALID
+    val showGuide = !isAuthValid || showReauthorize || awaitingSecondLink
+
+    LaunchedEffect(isAuthValid) {
+        if (isAuthValid) {
             showReauthorize = false
         }
     }
@@ -126,7 +128,7 @@ fun SettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.84f).dp)
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.88f).dp)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp, vertical = 8.dp)
@@ -173,16 +175,38 @@ fun SettingsBottomSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val badgeState = when (authState) {
+                        AuthUiState.VALID -> BadgeState.VALID
+                        AuthUiState.FAILED_OR_EXPIRED -> BadgeState.EXPIRED
+                        AuthUiState.VERIFYING -> BadgeState.CHECKING
+                        AuthUiState.AWAITING_SECOND_LINK -> BadgeState.CONFIGURED_PENDING
+                        AuthUiState.NETWORK_ERROR_PENDING -> BadgeState.CONFIGURED_PENDING
+                        AuthUiState.UNCONFIGURED, AuthUiState.AWAITING_FIRST_LINK -> BadgeState.UNCONFIGURED
+                        else -> if (isConfigured) BadgeState.CONFIGURED_PENDING else BadgeState.UNCONFIGURED
+                    }
+
+                    val badgeText = when (authState) {
+                        AuthUiState.VALID -> "● 授权有效"
+                        AuthUiState.FAILED_OR_EXPIRED -> "● 授权已失效"
+                        AuthUiState.VERIFYING -> "● 正在核验"
+                        AuthUiState.AWAITING_SECOND_LINK -> "● 待第二步授权"
+                        AuthUiState.NETWORK_ERROR_PENDING -> "● 状态待确认"
+                        AuthUiState.UNCONFIGURED, AuthUiState.AWAITING_FIRST_LINK -> "● 未配置"
+                        else -> if (isConfigured) "● 已保存授权" else "● 未配置"
+                    }
+
                     OneUiStatusBadge(
-                        state = if (isConfigured) BadgeState.CONFIGURED_PENDING else BadgeState.UNCONFIGURED,
-                        customText = if (isConfigured) "● 已保存授权" else "● 未配置"
+                        state = badgeState,
+                        customText = badgeText
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = if (isConfigured)
-                            "凭证通过 Android Keystore 加密存储，不回显明文"
-                        else
-                            "请在下方粘贴授权内容并保存",
+                        text = when {
+                            isAuthValid -> "凭证通过 Android Keystore 加密存储，不回显明文"
+                            awaitingSecondLink -> "已完成第一阶段，请扫码取得第二条新链接"
+                            isConfigured -> "凭证已保存，点击下方检查确认有效性"
+                            else -> "请在下方扫码并在输入框中粘贴授权链接"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -203,13 +227,31 @@ fun SettingsBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = if (awaitingSecondLink) "再扫一次，换一条新链接"
-                                else "微信扫码获取授权",
+                            text = if (awaitingSecondLink) "还差最后一步" else "微信扫码获取授权",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.fillMaxWidth(),
                             textAlign = TextAlign.Center
                         )
+
+                        if (awaitingSecondLink) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "第一次授权已完成，请使用同一个微信重新扫码，并粘贴第二条新链接。",
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(12.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = Color.White,
@@ -218,47 +260,81 @@ fun SettingsBottomSheet(
                             Image(
                                 painter = painterResource(R.drawable.auth_qr),
                                 contentDescription = "微信官方授权二维码",
-                                modifier = Modifier.size(274.dp).padding(10.dp)
+                                modifier = Modifier.size(260.dp).padding(10.dp)
                             )
                         }
+
                         Text(
-                            text = "① 在微信打开「我去图书馆」公众号，进入任意选座页面，再退出该页面。",
+                            text = "1. 打开微信中的“我去图书馆”公众号，进入任意选座页面，然后退出该页面。",
                             fontSize = 12.sp, lineHeight = 18.sp
                         )
                         Text(
-                            text = "② 用刚才同一个微信扫一扫识别上方二维码。",
+                            text = "2. 使用刚才同一个微信扫描软件内的二维码。同一部手机操作时，可以先截图二维码，再在微信扫一扫中从相册识别。",
                             fontSize = 12.sp, lineHeight = 18.sp
                         )
                         Text(
-                            text = "③ 扫码打开后，点击右上角「…」→「复制链接」。复制的是完整网址，不是页面上显示的文字。",
-                            fontSize = 12.sp, lineHeight = 18.sp
+                            text = "3. 扫码后点击页面右上角的“…”→“复制链接”。注意：复制的是完整网页链接，不是页面显示的文字。",
+                            fontSize = 12.sp, lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "④ 回到本应用，粘贴完整链接，点击「保存授权」。",
+                            text = "4. 返回本软件，点击“从剪贴板粘贴”，再点击“验证并保存授权”。",
                             fontSize = 12.sp, lineHeight = 18.sp
                         )
+
                         Text(
-                            text = "同一部手机操作：先截图二维码，再在微信扫一扫中选择「相册」识别截图。",
+                            text = "部分账号可能需要连续授权两次。每次必须重新扫码取得新链接，不能重复使用旧链接。",
                             fontSize = 11.sp,
                             lineHeight = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "授权链接只能使用一次。如果提示需要重试，重新扫码、复制新链接再粘贴，可能需要连续进行两次。",
-                            fontSize = 11.sp,
-                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             } else {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = checkIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "授权状态有效",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "二维码已自动隐藏。需要更新时可点击下方重新授权。",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
                 OneUiSecondaryButton(
-                    text = "重新获取授权（显示二维码）",
-                    onClick = { showReauthorize = true }
+                    text = "重新授权（显示二维码）",
+                    onClick = {
+                        showReauthorize = true
+                        onStartReauthorize()
+                    }
                 )
             }
 
-            if (!authImportStatus.isNullOrBlank()) {
+            if (!authImportStatus.isNullOrBlank() && !awaitingSecondLink) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -280,9 +356,9 @@ fun SettingsBottomSheet(
                     pasteText = clipboardManager.getText()?.text.orEmpty()
                     errorMessage = if (pasteText.isBlank()) "剪贴板为空，请手动粘贴完整链接" else null
                 },
-                modifier = Modifier.fillMaxWidth().height(44.dp)
+                modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
-                Text("从剪贴板粘贴授权链接", fontSize = 13.sp)
+                Text("从剪贴板粘贴", fontSize = 13.sp)
             }
             Spacer(modifier = Modifier.height(4.dp))
 
@@ -294,7 +370,7 @@ fun SettingsBottomSheet(
                 },
                 placeholder = {
                     Text(
-                        text = "粘贴微信授权链接、Cookie 或会话凭证...",
+                        text = if (awaitingSecondLink) "请粘贴第二条新微信授权链接..." else "粘贴微信授权链接、Cookie 或会话凭证...",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -327,8 +403,16 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            val buttonText = when {
+                isImportingAuth -> "正在处理微信授权…"
+                isChecking -> "正在核验授权…"
+                awaitingSecondLink -> "验证第二条链接并保存"
+                isConfigured && isAuthValid -> "更新授权凭证"
+                else -> "验证并保存授权"
+            }
+
             OneUiPrimaryButton(
-                text = if (isImportingAuth) "正在核验授权…" else if (isConfigured) "更新授权凭证" else "保存授权",
+                text = buttonText,
                 onClick = {
                     val result = onSaveAuth(pasteText)
                     if (result.isValid) {
@@ -339,15 +423,15 @@ fun SettingsBottomSheet(
                     }
                 },
                 modifier = Modifier.height(50.dp),
-                enabled = !isImportingAuth
+                enabled = !isImportingAuth && !isChecking
             )
 
             if (isConfigured) {
                 Spacer(modifier = Modifier.height(8.dp))
                 OneUiSecondaryButton(
-                    text = "检查授权有效性",
+                    text = "检查授权状态",
                     onClick = onCheckAuth,
-                    enabled = !isChecking,
+                    enabled = !isChecking && !isImportingAuth,
                     isLoading = isChecking,
                     loadingText = "正在检查..."
                 )
@@ -373,7 +457,6 @@ fun SettingsBottomSheet(
             // ================= 2. 外观与个性化 =================
             OneUiSectionTitle(title = "外观与个性化")
 
-            // 四种主题模式
             Text(
                 text = "显示模式",
                 fontSize = 13.sp,
@@ -404,7 +487,6 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 8种主题色
             Text(
                 text = "主题色彩",
                 fontSize = 13.sp,
@@ -445,7 +527,6 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // Android 12+ 动态取色
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
@@ -466,7 +547,6 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 极光动画开关
             Row(
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -484,7 +564,6 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 水印开关
             Row(
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -519,7 +598,7 @@ fun SettingsBottomSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
             Spacer(modifier = Modifier.height(14.dp))
 
-            // ================= 3. 网络诊断 (默认折叠) =================
+            // ================= 3. 网络与授权诊断 =================
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -534,7 +613,7 @@ fun SettingsBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "网络连接诊断",
+                            text = "网络连接诊断与解析排查",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -553,7 +632,7 @@ fun SettingsBottomSheet(
                     ) {
                         Column(modifier = Modifier.padding(top = 10.dp)) {
                             Text(
-                                text = "检测本机与服务网关的 DNS 解析与连接延迟，不涉及个人授权凭证。",
+                                text = "检测本机与服务网关的 DNS 解析与连接延迟，不回显个人敏感凭据。",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -579,6 +658,22 @@ fun SettingsBottomSheet(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            if (!lastDiagnosticTrace.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "最近解析阶段摘要: $lastDiagnosticTrace",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
@@ -614,7 +709,7 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("版本", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("1.2.2 (One UI 7/8)", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                        Text("1.2.3 (One UI 7/8)", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
