@@ -178,8 +178,7 @@ class UiScreenshotTest {
     fun testCaptureWatermarkEnabled() {
         config.saveAuth("token_abc_mock", "server_xyz_mock")
         themeManager.setThemeMode(ThemeMode.LIGHT)
-        themeManager.setWatermarkEnabled(true)
-        themeManager.setWatermarkText("我爱图书馆")
+        config.saveIdentity(com.venue.companion.network.WatermarkIdentity.verified("STU20249999", "TEST"))
         val vm = MainViewModel(config)
         composeTestRule.setContent {
             WoAiTuShuGuanTheme(themeManager = themeManager) {

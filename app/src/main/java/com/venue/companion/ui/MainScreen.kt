@@ -77,7 +77,7 @@ fun MainScreen(
     AppTechBackgroundContainer(
         isEnabled = true,
         isAnimated = themeState.isAuroraAnimated,
-        watermarkText = if (themeState.isWatermarkEnabled) themeState.watermarkText else null,
+        watermarkText = uiState.watermarkLabel,
         modifier = modifier.fillMaxSize()
     ) {
         Scaffold(

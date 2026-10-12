@@ -12,6 +12,8 @@ import com.venue.companion.network.ResultType
 import com.venue.companion.network.SecondStageResult
 import com.venue.companion.network.VenueEngine
 import com.venue.companion.network.WeChatAuthorization
+import com.venue.companion.network.TraceintProfile
+import com.venue.companion.network.WatermarkIdentity
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -35,6 +37,7 @@ enum class AuthUiState {
 
 data class MainUiState(
     val isConfigured: Boolean = false,
+    val watermarkLabel: String = WatermarkIdentity.DEFAULT_LABEL,
     val authState: AuthUiState = AuthUiState.UNCONFIGURED,
     val pendingCode: String? = null,
     val isPerformingCheckIn: Boolean = false,
@@ -58,10 +61,19 @@ data class MainUiState(
 class MainViewModel(private val config: ConfigManager) : ViewModel() {
 
     private val mutex = Mutex()
+    private var pendingIdentity: WatermarkIdentity? = null
+
+    private suspend fun updateIdentity(jwt: String?, serverId: String?) {
+        val identity = jwt?.takeIf { it.isNotBlank() }?.let { TraceintProfile.fetch(it, serverId) }
+        config.saveIdentity(identity)
+        _uiState.value = _uiState.value.copy(watermarkLabel = config.watermarkLabel)
+    }
+
 
     private val _uiState = MutableStateFlow(
         MainUiState(
             isConfigured = config.isConfigured,
+            watermarkLabel = config.watermarkLabel,
             authState = if (config.isConfigured) AuthUiState.VALID else AuthUiState.UNCONFIGURED,
             lastOperationTime = config.lastOperationTime,
             lastOperationResult = config.lastOperationResult,
@@ -146,7 +158,9 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
     }
 
     fun startReauthorization() {
+        pendingIdentity = null
         _uiState.value = _uiState.value.copy(
+            watermarkLabel = config.watermarkLabel,
             authState = AuthUiState.AWAITING_FIRST_LINK,
             pendingCode = null,
             authImportStatus = null
@@ -207,8 +221,10 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                         val checked = VenueEngine.checkAuth(creds.wechatSessId, creds.serverId)
                         if (checked.success) {
                             config.saveAuth(checked.newSessionId ?: creds.wechatSessId, checked.newServerId ?: creds.serverId)
+                            config.clearIdentity()
                             _uiState.value = _uiState.value.copy(
                                 isConfigured = true,
+                                watermarkLabel = config.watermarkLabel,
                                 authState = AuthUiState.VALID,
                                 isImportingAuth = false,
                                 pendingCode = null,
@@ -217,8 +233,10 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                             _snackbarEvent.emit("授权配置已保存并核验成功")
                         } else if (checked.isNetworkError) {
                             config.saveAuth(creds.wechatSessId, creds.serverId)
+                            config.clearIdentity()
                             _uiState.value = _uiState.value.copy(
                                 isConfigured = true,
+                                watermarkLabel = config.watermarkLabel,
                                 authState = AuthUiState.NETWORK_ERROR_PENDING,
                                 isImportingAuth = false,
                                 pendingCode = null,
@@ -271,8 +289,11 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                                     val checked = VenueEngine.checkAuth(secondRes.wechatSessId, secondRes.serverId)
                                     if (checked.success) {
                                         config.saveAuth(checked.newSessionId ?: secondRes.wechatSessId, checked.newServerId ?: secondRes.serverId)
+                                        config.saveIdentity(pendingIdentity)
+                                        pendingIdentity = null
                                         _uiState.value = _uiState.value.copy(
                                             isConfigured = true,
+                                            watermarkLabel = config.watermarkLabel,
                                             authState = AuthUiState.VALID,
                                             isImportingAuth = false,
                                             pendingCode = null,
@@ -281,8 +302,11 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                                         _snackbarEvent.emit("微信授权成功")
                                     } else if (checked.isNetworkError) {
                                         config.saveAuth(secondRes.wechatSessId, secondRes.serverId)
+                                        config.saveIdentity(pendingIdentity)
+                                        pendingIdentity = null
                                         _uiState.value = _uiState.value.copy(
                                             isConfigured = true,
+                                            watermarkLabel = config.watermarkLabel,
                                             authState = AuthUiState.NETWORK_ERROR_PENDING,
                                             isImportingAuth = false,
                                             pendingCode = null,
@@ -355,6 +379,7 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                                         pendingCode = null,
                                         authImportStatus = "微信授权成功，二维码已自动隐藏"
                                     )
+                                    updateIdentity(dualRes.authorization, dualRes.serverId)
                                     _snackbarEvent.emit("微信授权成功")
                                 } else if (checked.isNetworkError) {
                                     config.saveAuth(dualRes.wechatSessId, dualRes.serverId)
@@ -365,6 +390,7 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                                         pendingCode = null,
                                         authImportStatus = "会话已获取，但网络核验未完成（${checked.message}），请稍后点击检查授权"
                                     )
+                                    updateIdentity(dualRes.authorization, dualRes.serverId)
                                     _snackbarEvent.emit("微信授权已获取，网络核验待确认")
                                 } else {
                                     _uiState.value = _uiState.value.copy(
@@ -374,7 +400,8 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
                                     )
                                 }
                             }
-                            is DualExchangeResult.RequiresSecondLink -> {
+                                                        is DualExchangeResult.RequiresSecondLink -> {
+                                pendingIdentity = dualRes.authorization?.let { TraceintProfile.fetch(it, dualRes.serverId) }
                                 _uiState.value = _uiState.value.copy(
                                     isImportingAuth = false,
                                     authState = AuthUiState.AWAITING_SECOND_LINK,
@@ -409,12 +436,14 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
     fun clearAuth() {
         try {
             config.clearAuth()
+            pendingIdentity = null
         } catch (_: Exception) {
             viewModelScope.launch { _snackbarEvent.emit("清除授权失败，请重试") }
             return
         }
         _uiState.value = _uiState.value.copy(
             isConfigured = false,
+            watermarkLabel = config.watermarkLabel,
             authState = AuthUiState.UNCONFIGURED,
             pendingCode = null,
             authImportStatus = null,

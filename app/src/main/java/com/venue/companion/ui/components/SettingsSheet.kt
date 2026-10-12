@@ -116,7 +116,6 @@ fun SettingsBottomSheet(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
     var isDiagnosticExpanded by remember { mutableStateOf(false) }
-    var watermarkInput by remember { mutableStateOf(themeState.watermarkText) }
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -564,33 +563,12 @@ fun SettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("斜向重复水印", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("-30° 错位密铺水印，保护屏幕隐私", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Switch(
-                    checked = themeState.isWatermarkEnabled,
-                    onCheckedChange = { themeManager.setWatermarkEnabled(it) }
-                )
-            }
-
-            if (themeState.isWatermarkEnabled) {
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = watermarkInput,
-                    onValueChange = {
-                        watermarkInput = it
-                        themeManager.setWatermarkText(it)
-                    },
-                    label = { Text("自定义水印文字", fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text("身份水印 · 始终开启", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "自动读取当前账号学号，未绑定时显示微信昵称。旧版升级如未显示身份，请重新扫码授权。水印不可关闭或修改。",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 

@@ -3,6 +3,7 @@ package com.venue.companion.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.venue.companion.security.SecurePrefs
+import com.venue.companion.network.WatermarkIdentity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,6 +49,19 @@ class ConfigManager(context: Context) {
     val isConfigured: Boolean
         get() = sessionId.isNotBlank()
 
+    val watermarkLabel: String
+        get() = WatermarkIdentity.verified(
+            securePrefs.getString(KEY_STUDENT_NO, ""),
+            securePrefs.getString(KEY_NICKNAME, "")
+        )?.label ?: WatermarkIdentity.DEFAULT_LABEL
+
+    fun saveIdentity(identity: WatermarkIdentity?) {
+        securePrefs.putString(KEY_STUDENT_NO, identity?.studentNo.orEmpty())
+        securePrefs.putString(KEY_NICKNAME, identity?.nickname.orEmpty())
+    }
+
+    fun clearIdentity() = saveIdentity(null)
+
     fun saveAuth(newSessionId: String, newServerId: String) {
         sessionId = newSessionId
         serverId = newServerId
@@ -80,6 +94,8 @@ class ConfigManager(context: Context) {
 
         private const val KEY_SESSION_ID = "session_id"
         private const val KEY_SERVER_ID = "server_id"
+        private const val KEY_STUDENT_NO = "profile_student_no"
+        private const val KEY_NICKNAME = "profile_nickname"
         private const val KEY_LAST_OP_TIME = "last_operation_time"
         private const val KEY_LAST_OP_RESULT = "last_operation_result"
         private const val KEY_LAST_OP_SUCCESS = "last_operation_success"

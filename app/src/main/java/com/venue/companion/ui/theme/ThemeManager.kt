@@ -23,9 +23,7 @@ data class ThemeState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val seedColorHex: String = DEFAULT_SEED_COLOR_HEX,
     val useDynamicColor: Boolean = false,
-    val isAuroraAnimated: Boolean = true,
-    val isWatermarkEnabled: Boolean = false,
-    val watermarkText: String = "我爱图书馆"
+    val isAuroraAnimated: Boolean = true
 )
 
 val LocalThemeState = compositionLocalOf { ThemeState() }
@@ -50,16 +48,12 @@ class ThemeManager(private val context: Context) {
                 val seed = prefs[KEY_SEED_COLOR_HEX] ?: DEFAULT_SEED_COLOR_HEX
                 val dynamic = prefs[KEY_USE_DYNAMIC_COLOR] ?: false
                 val aurora = prefs[KEY_AURORA_ANIMATED] ?: true
-                val watermarkEnabled = prefs[KEY_WATERMARK_ENABLED] ?: false
-                val watermarkText = prefs[KEY_WATERMARK_TEXT] ?: "我爱图书馆"
 
                 _themeState.value = ThemeState(
                     themeMode = mode,
                     seedColorHex = seed,
                     useDynamicColor = dynamic,
-                    isAuroraAnimated = aurora,
-                    isWatermarkEnabled = watermarkEnabled,
-                    watermarkText = watermarkText
+                    isAuroraAnimated = aurora
                 )
             }
         }
@@ -99,23 +93,6 @@ class ThemeManager(private val context: Context) {
         }
     }
 
-    fun setWatermarkEnabled(enabled: Boolean) {
-        scope.launch {
-            context.themeDataStore.edit { prefs ->
-                prefs[KEY_WATERMARK_ENABLED] = enabled
-            }
-        }
-    }
-
-    fun setWatermarkText(text: String) {
-        val safeText = text.trim().take(30).ifBlank { "我爱图书馆" }
-        scope.launch {
-            context.themeDataStore.edit { prefs ->
-                prefs[KEY_WATERMARK_TEXT] = safeText
-            }
-        }
-    }
-
     fun resetToDefault() {
         scope.launch {
             context.themeDataStore.edit { prefs ->
@@ -123,8 +100,6 @@ class ThemeManager(private val context: Context) {
                 prefs[KEY_SEED_COLOR_HEX] = DEFAULT_SEED_COLOR_HEX
                 prefs[KEY_USE_DYNAMIC_COLOR] = false
                 prefs[KEY_AURORA_ANIMATED] = true
-                prefs[KEY_WATERMARK_ENABLED] = false
-                prefs[KEY_WATERMARK_TEXT] = "我爱图书馆"
             }
         }
     }
@@ -134,8 +109,6 @@ class ThemeManager(private val context: Context) {
         val KEY_SEED_COLOR_HEX = stringPreferencesKey("seed_color_hex")
         val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val KEY_AURORA_ANIMATED = booleanPreferencesKey("aurora_animated")
-        val KEY_WATERMARK_ENABLED = booleanPreferencesKey("watermark_enabled")
-        val KEY_WATERMARK_TEXT = stringPreferencesKey("watermark_text")
 
         @Volatile
         private var instance: ThemeManager? = null
