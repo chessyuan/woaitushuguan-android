@@ -253,6 +253,10 @@ fun MainScreen(
             SettingsBottomSheet(
                 sheetState = sheetState,
                 isConfigured = uiState.isConfigured,
+                isAuthExpired = uiState.authState == AuthUiState.EXPIRED,
+                isImportingAuth = uiState.isImportingAuth,
+                awaitingSecondLink = uiState.awaitingSecondLink,
+                authImportStatus = uiState.authImportStatus,
                 onDismissRequest = { isSheetOpen = false },
                 onSaveAuth = { rawInput ->
                     viewModel.saveAuth(rawInput)

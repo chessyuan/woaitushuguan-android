@@ -11,3 +11,8 @@ keystore/
 outputs/
 .idea/
 audit_patch_*.py
+patch_oauth_*.py
+inspect_qr.py
+qr_decode_sweep.py
+release_candidate_*.py
+qr_screenshot_probe.py

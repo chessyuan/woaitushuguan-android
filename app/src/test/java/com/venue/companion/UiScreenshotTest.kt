@@ -217,4 +217,33 @@ class UiScreenshotTest {
         val bitmap = composeTestRule.onRoot().captureToImage().asAndroidBitmap()
         saveBitmap(bitmap, "09_settings_bottom_sheet_light.png")
     }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun testCaptureWeChatAuthorizationGuide() {
+        themeManager.setThemeMode(ThemeMode.LIGHT)
+        composeTestRule.setContent {
+            WoAiTuShuGuanTheme(themeManager = themeManager) {
+                val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                SettingsBottomSheet(
+                    sheetState = sheetState,
+                    isConfigured = false,
+                    onDismissRequest = {},
+                    onSaveAuth = { AuthParseResult(null, null, false) },
+                    onCheckAuth = {},
+                    onClearAuth = {},
+                    onRunDiagnostic = {},
+                    diagnosticResult = null,
+                    isDiagnosing = false,
+                    closeIcon = painterResource(R.drawable.ic_x),
+                    checkIcon = painterResource(R.drawable.ic_check),
+                    isChecking = false
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        val bitmap = composeTestRule.onRoot().captureToImage().asAndroidBitmap()
+        saveBitmap(bitmap, "10_wechat_authorization_guide.png")
+    }
+
 }

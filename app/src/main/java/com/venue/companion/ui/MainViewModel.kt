@@ -7,6 +7,7 @@ import com.venue.companion.data.AuthValidator
 import com.venue.companion.data.ConfigManager
 import com.venue.companion.network.ResultType
 import com.venue.companion.network.VenueEngine
+import com.venue.companion.network.WeChatAuthorization
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,6 +31,9 @@ data class MainUiState(
     val isPerformingCheckIn: Boolean = false,
     val isCheckingAuth: Boolean = false,
     val isDiagnosing: Boolean = false,
+    val isImportingAuth: Boolean = false,
+    val awaitingSecondLink: Boolean = false,
+    val authImportStatus: String? = null,
     val lastOperationTime: String = "暂无",
     val lastOperationResult: String = "未执行",
     val lastResultType: ResultType = ResultType.UNKNOWN,
@@ -125,6 +129,62 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
     }
 
     fun saveAuth(rawInput: String): AuthParseResult {
+        if (WeChatAuthorization.isOAuthCallback(rawInput)) {
+            if (_uiState.value.isImportingAuth) {
+                return AuthParseResult(null, null, false, "正在处理上一条授权链接，请稍候")
+            }
+            if (WeChatAuthorization.parseCallback(rawInput) == null) {
+                return AuthParseResult(null, null, false, "请复制微信官方授权页面的完整链接")
+            }
+            _uiState.value = _uiState.value.copy(
+                isImportingAuth = true, awaitingSecondLink = false,
+                authImportStatus = "正在兑换微信授权，请不要重复提交同一条链接…"
+            )
+            viewModelScope.launch {
+                if (!mutex.tryLock()) {
+                    _uiState.value = _uiState.value.copy(
+                        isImportingAuth = false, authImportStatus = "其他操作正在进行，请稍后重新扫码"
+                    )
+                    return@launch
+                }
+                try {
+                    val exchanged = WeChatAuthorization.exchange(rawInput)
+                    if (exchanged.sessionId == null) {
+                        _uiState.value = _uiState.value.copy(
+                            isImportingAuth = false, awaitingSecondLink = exchanged.needsFreshLink,
+                            authImportStatus = exchanged.message
+                        )
+                        return@launch
+                    }
+                    val checked = VenueEngine.checkAuth(exchanged.sessionId, exchanged.serverId)
+                    if (!checked.success) {
+                        _uiState.value = _uiState.value.copy(
+                            isImportingAuth = false, awaitingSecondLink = true,
+                            authImportStatus = if (checked.isNetworkError)
+                                "会话已获取，但网络核验失败，请检查网络后重新扫码"
+                            else "本次会话核验未通过，请用同一个微信重新扫码、粘贴新链接"
+                        )
+                        return@launch
+                    }
+                    try {
+                        config.saveAuth(exchanged.sessionId, checked.newServerId ?: exchanged.serverId)
+                        _uiState.value = _uiState.value.copy(
+                            isConfigured = true, authState = AuthUiState.VALID,
+                            isImportingAuth = false, awaitingSecondLink = false,
+                            authImportStatus = "微信授权成功，二维码已自动隐藏"
+                        )
+                        _snackbarEvent.emit("微信授权成功")
+                    } catch (_: Exception) {
+                        _uiState.value = _uiState.value.copy(
+                            isImportingAuth = false, authImportStatus = "本机安全存储不可用，授权未保存"
+                        )
+                    }
+                } finally {
+                    mutex.unlock()
+                }
+            }
+            return AuthParseResult(null, null, true)
+        }
         val result = AuthValidator.parseAndValidate(rawInput)
         if (result.isValid && !result.sessionId.isNullOrBlank()) {
             try {
@@ -134,7 +194,9 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
             }
             _uiState.value = _uiState.value.copy(
                 isConfigured = true,
-                authState = AuthUiState.CONFIGURED_PENDING
+                authState = AuthUiState.CONFIGURED_PENDING,
+                awaitingSecondLink = false,
+                authImportStatus = "凭据已保存，点击检查授权状态确认有效性" 
             )
             viewModelScope.launch {
                 _snackbarEvent.emit("授权配置已保存")
@@ -153,6 +215,8 @@ class MainViewModel(private val config: ConfigManager) : ViewModel() {
         _uiState.value = _uiState.value.copy(
             isConfigured = false,
             authState = AuthUiState.UNCONFIGURED,
+            awaitingSecondLink = false,
+            authImportStatus = null,
             lastOperationTime = config.lastOperationTime,
             lastOperationResult = config.lastOperationResult,
             lastResultType = ResultType.UNKNOWN

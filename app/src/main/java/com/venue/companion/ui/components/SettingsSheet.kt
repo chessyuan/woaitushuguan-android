@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.Image
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +62,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -78,6 +84,10 @@ import com.venue.companion.ui.theme.ThemeMode
 fun SettingsBottomSheet(
     sheetState: SheetState,
     isConfigured: Boolean,
+    isAuthExpired: Boolean = false,
+    isImportingAuth: Boolean = false,
+    awaitingSecondLink: Boolean = false,
+    authImportStatus: String? = null,
     onDismissRequest: () -> Unit,
     onSaveAuth: (rawInput: String) -> AuthParseResult,
     onCheckAuth: () -> Unit,
@@ -91,6 +101,14 @@ fun SettingsBottomSheet(
 ) {
     val themeManager = LocalThemeManager.current
     val themeState = LocalThemeState.current
+    val clipboardManager = LocalClipboardManager.current
+    var showReauthorize by remember { mutableStateOf(false) }
+    val showGuide = !isConfigured || isAuthExpired || showReauthorize || awaitingSecondLink
+    LaunchedEffect(isConfigured, authImportStatus) {
+        if (isConfigured && authImportStatus?.contains("授权成功") == true) {
+            showReauthorize = false
+        }
+    }
 
     var pasteText by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -108,6 +126,7 @@ fun SettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.84f).dp)
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp, vertical = 8.dp)
@@ -170,7 +189,102 @@ fun SettingsBottomSheet(
                 }
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (showGuide) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = if (awaitingSecondLink) "再扫一次，换一条新链接"
+                                else "微信扫码获取授权",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.auth_qr),
+                                contentDescription = "微信官方授权二维码",
+                                modifier = Modifier.size(274.dp).padding(10.dp)
+                            )
+                        }
+                        Text(
+                            text = "① 在微信打开「我去图书馆」公众号，进入任意选座页面，再退出该页面。",
+                            fontSize = 12.sp, lineHeight = 18.sp
+                        )
+                        Text(
+                            text = "② 用刚才同一个微信扫一扫识别上方二维码。",
+                            fontSize = 12.sp, lineHeight = 18.sp
+                        )
+                        Text(
+                            text = "③ 扫码打开后，点击右上角「…」→「复制链接」。复制的是完整网址，不是页面上显示的文字。",
+                            fontSize = 12.sp, lineHeight = 18.sp
+                        )
+                        Text(
+                            text = "④ 回到本应用，粘贴完整链接，点击「保存授权」。",
+                            fontSize = 12.sp, lineHeight = 18.sp
+                        )
+                        Text(
+                            text = "同一部手机操作：先截图二维码，再在微信扫一扫中选择「相册」识别截图。",
+                            fontSize = 11.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "授权链接只能使用一次。如果提示需要重试，重新扫码、复制新链接再粘贴，可能需要连续进行两次。",
+                            fontSize = 11.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else {
+                OneUiSecondaryButton(
+                    text = "重新获取授权（显示二维码）",
+                    onClick = { showReauthorize = true }
+                )
+            }
+
+            if (!authImportStatus.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = authImportStatus,
+                        fontSize = 12.sp, lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
+            TextButton(
+                onClick = {
+                    pasteText = clipboardManager.getText()?.text.orEmpty()
+                    errorMessage = if (pasteText.isBlank()) "剪贴板为空，请手动粘贴完整链接" else null
+                },
+                modifier = Modifier.fillMaxWidth().height(44.dp)
+            ) {
+                Text("从剪贴板粘贴授权链接", fontSize = 13.sp)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
 
             OutlinedTextField(
                 value = pasteText,
@@ -214,7 +328,7 @@ fun SettingsBottomSheet(
             Spacer(modifier = Modifier.height(10.dp))
 
             OneUiPrimaryButton(
-                text = if (isConfigured) "更新授权凭证" else "提取并保存授权",
+                text = if (isImportingAuth) "正在核验授权…" else if (isConfigured) "更新授权凭证" else "保存授权",
                 onClick = {
                     val result = onSaveAuth(pasteText)
                     if (result.isValid) {
@@ -224,7 +338,8 @@ fun SettingsBottomSheet(
                         errorMessage = result.errorMessage ?: "凭证解析失败"
                     }
                 },
-                modifier = Modifier.height(50.dp)
+                modifier = Modifier.height(50.dp),
+                enabled = !isImportingAuth
             )
 
             if (isConfigured) {
@@ -499,7 +614,7 @@ fun SettingsBottomSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("版本", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("1.2.1 (One UI 7/8)", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+                        Text("1.2.2 (One UI 7/8)", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
