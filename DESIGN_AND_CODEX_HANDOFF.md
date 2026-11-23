@@ -1,4 +1,4 @@
-﻿# 我爱图书馆：公共版本设计与工程交接规范（2026-10-13）
+# 我爱图书馆：公共版本设计与工程交接规范（2026-10-13）
 
 ## 当前正式基线：v1.2.1
 
@@ -9,7 +9,7 @@
 - 下文为 **v1.2.0 历史基线**，其中测试数量和发布包名称已过时，不能当作当前版本结论。
 
 ## 一、v1.2.0 历史基线
-- 本地工程目录：`[local path redacted]`
+- 本地工程目录：`the local project directory`
 - Android applicationId / Java package: `com.venue.companion`。
 - 产品中文名称：**我爱图书馆**。
 - 当前版本：v1.2.0 (versionCode: 120)，Debug 与 Release 构建全部通过。

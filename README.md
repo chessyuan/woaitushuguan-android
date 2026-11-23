@@ -1,6 +1,6 @@
-﻿# 我爱图书馆（WoAiTuShuGuan）
+# 我爱图书馆（WoAiTuShuGuan）
 
-Android 原生个人工具。工程根目录：`[local path redacted]`。
+Android 原生个人工具。工程根目录：`the local project directory`。
 
 ## 当前受检版本
 
@@ -22,10 +22,10 @@ Android 原生个人工具。工程根目录：`[local path redacted]`。
 
 ## 编译与测试
 
-Windows 开发环境 Android SDK：`[local path redacted]`。
+Windows 开发环境 Android SDK：`%ANDROID_HOME%`。
 
 ```powershell
-$env:ANDROID_HOME = '[local path redacted]'
+$env:ANDROID_HOME = '%ANDROID_HOME%'
 .\gradlew.bat testDebugUnitTest lintDebug assembleRelease
 ```
 
@@ -34,12 +34,12 @@ v1.2.3 本地执行共 58 项单元测试（含 Robolectric 与 Mock 网络）�
 ## 发布交付
 
 - 候选版 APK：`outputs/WoAiTuShuGuan_v1.2.3_candidate.apk`
-- Google Drive 挂载：`[local path redacted]`
+- Google Drive 挂载：`the configured Google Drive release folder`
 - 云盘挂载文件哈希与源 APK 一致，不等价于独立验证云端同步完成；须在 Google Drive 网页或客户端确认。
 
 ## 工程管理
 
-所有源码、发布过程和设计更改仅在本项目目录中进行，参考工程 `[local path redacted]` 与 `IGoLibrary-master` 严格保持只读，禁止改动任何参考文件。
+所有源码、发布过程和设计更改仅在本项目目录中进行，参考工程 `a local reference project` 与 `IGoLibrary-master` 严格保持只读，禁止改动任何参考文件。
 
 ## v1.2.3 微信授权系统彻底修复版（2026-10-13）
 
